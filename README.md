@@ -1,356 +1,342 @@
-# PhishGuard AI — AI-Powered Phishing URL Detection System
+# PhishGuard AI — Phishing URL Detection System
 
-A full-stack system that classifies URLs as **SAFE / SUSPICIOUS / PHISHING** with a trained
-machine-learning model, explains every decision, and gives users history, analytics, and an admin panel.
+PhishGuard takes any link apart, scores it with a trained machine-learning model, and explains in plain words
+whether to trust it and why. It includes a website, an API, a Chrome extension, an email/SMS scam scanner,
+an admin panel, and a retraining loop that learns from user feedback.
 
-**Version 2 features:** Chrome browser extension · Email/SMS message scanner (scam-text model + link scan) ·
-look-alike brand domain detection · SHAP explanation for every prediction · user feedback → admin review →
-one-click retraining with model versioning and rollback.
+**Live site:** https://phishguard-qy68.onrender.com
+(The free server sleeps after 15 idle minutes, so the first visit can take about a minute.)
 
-| Layer | Technology |
-|---|---|
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS v4, Recharts, Axios, React Router |
-| Backend | Python 3.11+, FastAPI, SQLAlchemy 2 ORM, Pydantic v2 |
-| Database | SQLite (development) → PostgreSQL (production, same code) |
-| Machine learning | scikit-learn (Random Forest, Decision Tree, Logistic Regression), pandas, NumPy, joblib |
-| Security | Argon2id password hashing, email OTP, JWT access + rotating refresh tokens, RBAC, rate limiting |
-| Explainability | SHAP TreeExplainer (per-prediction feature contributions) |
-| Browser extension | Chrome / Edge / Brave, Manifest V3 (`browser-extension/`) |
-| Tests | pytest (64 backend tests, also run on PostgreSQL), Vitest + Testing Library (12 frontend integration tests) |
+![Landing page](docs/screenshots/v3/01_landing.png)
 
 ---
 
-## 1. Architecture
+## Contents
+1. [Features](#1-features)
+2. [Technology](#2-technology)
+3. [How it works](#3-how-it-works)
+4. [Machine learning](#4-machine-learning)
+5. [Model retraining and the training log](#5-model-retraining-and-the-training-log)
+6. [Run it on your computer](#6-run-it-on-your-computer)
+7. [Chrome extension](#7-chrome-extension)
+8. [Deployment](#8-deployment)
+9. [Project structure](#9-project-structure)
+10. [API overview](#10-api-overview)
+11. [Database](#11-database)
+12. [Security](#12-security)
+13. [Testing](#13-testing)
+14. [Limitations](#14-limitations)
+15. [Credits](#15-credits)
 
-```
- Browser (React SPA)
-   │  Axios + JWT (auto-refresh)            ┌──────────── backend/app ───────────────┐
-   ▼                                        │ auth/      register, OTP, login, reset │
- /api/* ──────────────────────────────────▶ │ users/     profile, email, password    │
-                                            │ scanner/   validate → features → model │──▶ trained_model/phishing_model.joblib
-                                            │ analytics/ daily/weekly/monthly stats  │
-                                            │ admin/     users, scans, logs (admin)  │
-                                            │ otp/ core/ (security, email, limiter)  │
-                                            └───────────────┬────────────────────────┘
-                                                            ▼
-                                             SQLite / PostgreSQL (SQLAlchemy)
-                                                            │
-                                             SMTP (Gmail / Brevo) for OTP & alerts
-```
+---
 
-**Scan pipeline (`POST /api/scan`)**: validate URL → extract 32 lexical features (the URL is **never visited**,
-so SSRF / DNS-rebinding / redirect attacks don't apply) → Random Forest `predict_proba` → thresholds
-(≥ 0.70 PHISHING, ≥ 0.40 SUSPICIOUS, else SAFE) → rule-based explanation → saved to the database → returned.
+## 1. Features
 
-* **Risk score** = phishing probability × 100. **Risk level**: LOW < 40 ≤ MEDIUM < 70 ≤ HIGH < 90 ≤ CRITICAL.
-* **Model confidence** = how strongly the model leans to its answer (max(p, 1−p)) — shown separately from the
-  phishing probability. The UI always states that no result guarantees safety. HTTPS is shown as a positive
-  sign but explicitly *not* proof of legitimacy.
+**For users**
+- **Link scanner** – verdict (Safe / Suspicious / Phishing), risk score out of 100, model confidence, and reasons.
+- **Link anatomy** – the URL is split into protocol, subdomain, real domain, ending, path and query; each part
+  is underlined in its risk colour with a short note such as "imitates paypal".
+- **Look-alike detection** – catches fake brand domains (`paypa1.com`, `g00gle.com`, `lrctc.co.in`,
+  `hdfcbank-kyc-update.in`) and foreign-letter tricks, and shows the real site.
+- **"Why the model decided this"** – a chart of which characteristics pushed the score towards phishing or safe.
+- **Email / SMS scanner** – paste a whole message; scam phrases are highlighted and every link inside is checked.
+- **History** – search, filter, sort, view details, delete, clear.
+- **Analytics** – daily, weekly and monthly charts, risk distribution, model comparison.
+- **Report wrong result** – feedback goes to an administrator and into the next retraining.
+- **Account** – registration with emailed one-time code, login with "remember me", forgot/reset password,
+  profile, email change with verification, notification settings, four colour themes.
+- **Chrome extension** – checks pages as you browse, warning banner on phishing pages, right-click any link.
 
-## 2. Database schema
+**For administrators**
+- Overview of users and scans, global analytics, activity log.
+- User management: search, activate/deactivate, change role, delete with safeguards.
+- URL monitoring across all users.
+- Model & feedback: review reports, retrain the model, compare versions, activate or roll back.
 
-| Table | Key columns |
+| Scan result | History |
 |---|---|
-| `users` | id, full_name, email (unique), phone, password_hash (Argon2id), role (`user`/`admin`), is_active, is_verified, pending_email, notify_security_alerts, notify_phishing_alerts, created_at, last_login_at |
-| `otp_codes` | id, email, purpose (`register`/`reset`/`email_change`), code_hash (HMAC-SHA256 — never the raw code), expires_at, attempts, used, created_at |
-| `refresh_tokens` | id, user_id → users (cascade), jti (unique), expires_at, revoked, created_at |
-| `scans` | id, user_id → users (cascade), url, prediction, confidence, risk_score, risk_level, model_name, features (JSON), explanation (JSON), created_at |
-| `admin_logs` | id, admin_id → users (set null), admin_email, action, target, details, created_at |
+| ![Scan result](docs/screenshots/v3/04_result.png) | ![History](docs/screenshots/v3/05_history.png) |
 
-Tables are created automatically on first start (`init_db()`).
+## 2. Technology
 
-## 3. Project structure
+| Layer | Used |
+|---|---|
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS v4, Recharts, Axios, React Router |
+| Backend | Python, FastAPI, SQLAlchemy 2, Pydantic v2 |
+| Database | SQLite on a laptop, PostgreSQL (Neon) online — same code |
+| Machine learning | scikit-learn (Random Forest, Decision Tree, Logistic Regression), pandas, NumPy, joblib, SHAP |
+| Security | Argon2id password hashing, emailed OTP, JWT access + rotating refresh tokens, role-based access, rate limiting |
+| Browser extension | Chrome / Edge / Brave, Manifest V3 |
+| Hosting | Render (Docker, one service for website + API), Neon (database), Google Apps Script (email) |
+
+## 3. How it works
+
+```
+ Browser / Chrome extension
+        │  HTTPS (JWT or API key)
+        ▼
+ FastAPI ── validate URL ── extract 32 features ── Random Forest ── look-alike check ── explanation
+        │                                                                   │
+        ▼                                                                   ▼
+ PostgreSQL / SQLite (users, scans, reports, model versions)        result shown to the user
+        │
+        └── email (OTP codes, alerts) through SMTP locally, or an HTTPS mail script online
+```
+
+**A scan, step by step**
+1. The URL is validated (only `http`/`https`, valid domain, length limits).
+2. 32 characteristics are computed **from the text of the URL only**. The server never opens the link.
+3. The model returns a phishing probability. ≥ 70 % = Phishing, ≥ 40 % = Suspicious, otherwise Safe.
+4. A separate check looks for brand imitation; a confirmed look-alike raises the risk.
+5. The explanation is built (reasons, positive signs, feature contributions, recommendations) and saved to history.
+
+*Risk score* is the phishing probability × 100. *Model confidence* is how strongly the model leans to its answer.
+Neither is a guarantee, and HTTPS is shown as a positive sign but never as proof of safety.
+
+## 4. Machine learning
+
+**Data.** About 420,000 labelled URLs (public dataset by Faizan Ahmad) plus about 36,000 popular legitimate
+domains. Kaggle phishing datasets are also supported (see `dataset/README.md`). Cleaning removes missing
+values, duplicates and URLs that appear with both labels.
+
+**Features (32).** Lengths of URL, domain, path and query; counts of dots, hyphens, slashes, digits and special
+characters; subdomains; `@` symbol; IP address host; explicit port; suspicious keywords; URL shorteners; redirect
+patterns; high-risk endings; digits and hyphens in the domain; randomness (entropy); hex strings; script or
+executable files; brand outside its official domain; and whether the domain is in a public top-100k list.
+The same function is used for training and for live scans.
+
+**Fair evaluation.** The train/test split is grouped by registered domain, so no website appears in both
+sets. Scores therefore reflect websites the model has never seen.
+
+| Model | Accuracy | Precision | Recall | F1 | ROC-AUC |
+|---|---|---|---|---|---|
+| **Random Forest (selected)** | 93.1 % | 67.4 % | 90.2 % | 77.2 % | 97.6 % |
+| Decision Tree | 91.6 % | 62.6 % | 87.2 % | 72.9 % | 93.4 % |
+| Logistic Regression | 86.3 % | 48.5 % | 84.9 % | 61.8 % | 93.7 % |
+
+The live site uses a smaller "lite" Random Forest so it fits the free server: accuracy 91.7 %, precision 62.4 %,
+recall 90.2 %, F1 73.8 %, ROC-AUC 97.1 %.
+
+**Message model.** TF-IDF (word and character n-grams) + Logistic Regression trained on the UCI SMS Spam
+Collection: accuracy 98.5 %, precision 95.3 %, recall 92.4 %, F1 93.8 %, ROC-AUC 99.7 %. It is combined with
+rule-based scam-phrase detection (urgency, threats, OTP/KYC requests, prizes, payment requests, impersonation).
+
+**A dataset problem that was found and fixed.** In the public data, legitimate URLs usually end with `/` and
+phishing ones do not, so the first model learned that shortcut and scored `google.com` as 97 % phishing.
+Trailing slashes, the scheme and `www.` are now removed before features are computed, and popular homepages
+were added as legitimate examples.
+
+## 5. Model retraining and the training log
+
+Administrators can retrain the model from the **Model & feedback** page.
+
+**The training log** shows, step by step and in real time, what the computer is doing while it retrains the
+model, so you can see the progress, the accuracy results and any errors.
+
+| Line in the log | Meaning |
+|---|---|
+| `1) Loading dataset` | Reads the labelled example links from the `dataset/` folder |
+| `class balance: {0: ..., 1: ...}` | Number of safe links (0) and phishing links (1) used |
+| `2) Extracting features` | Computes the 32 characteristics of every link |
+| `3) Domain-aware train/test split` | Keeps some websites aside as an unseen test |
+| `4) Training and evaluating` | Trains the three models and tests each one |
+| `Random Forest acc=... prec=... rec=... f1=... auc=...` | That model's scores |
+| `5) Selected model: ...` | The model with the best F1-score is chosen automatically |
+| `Saved v2. Review its metrics and click 'Activate'` | The new version is ready |
+
+**How to retrain** (on a development computer)
+1. Download the data once: `python dataset/download_dataset.py`
+2. Start the backend and frontend (section 6) and log in as an administrator.
+3. Open **Model & feedback**, choose how many rows to use, click **Start retraining**.
+4. When it finishes, a new version appears under **Model versions** with its scores next to the active one.
+5. Click **Activate** to use it. **Roll back** returns to an older version at any time.
+
+**The feedback loop**
+1. A user clicks **Report wrong result** on a scan.
+2. The report appears in the administrator's queue; the administrator accepts or rejects it.
+3. Accepted reports override the dataset label for that URL in the next retraining.
+
+Retraining is switched off on the live site, because the free server has no dataset and only 512 MB of memory.
+The live site serves predictions; training is done offline.
+
+![Model and feedback page](docs/screenshots/v3/03_admin_model.png)
+
+## 6. Run it on your computer
+
+Needs Python 3.11+ and Node.js 20+. Commands are for Windows PowerShell; on macOS/Linux use
+`source .venv/bin/activate` and `cp` instead of `copy`.
+
+**First time**
+```
+cd backend
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy ..\.env.example .env
+python -m app.create_admin --email admin@example.com --name "Admin" --password "Choose-A-Str0ng!Password"
+cd ..\frontend
+npm install
+```
+
+**Every time — terminal 1 (backend)**
+```
+cd backend
+.venv\Scripts\activate
+uvicorn app.main:app --reload
+```
+
+**Every time — terminal 2 (frontend)**
+```
+cd frontend
+npm run dev
+```
+
+Open http://localhost:5173. API documentation: http://127.0.0.1:8000/docs.
+
+**Email on a laptop.** With `EMAIL_BACKEND=file` (the default) emails are saved, not sent; read the latest code
+with `python -m app.show_otp`. For real delivery set `EMAIL_BACKEND=smtp` and the `SMTP_*` values in
+`backend/.env` (for Gmail use an App Password), then test with `python -m app.check_email you@example.com`.
+
+**Train the models yourself (optional — trained models are included)**
+```
+python dataset/download_dataset.py
+cd backend
+python -m app.machine_learning.train            # URL model (all rows)
+python -m app.machine_learning.train_message    # message model
+```
+
+## 7. Chrome extension
+
+1. Website → **Settings → Browser extension & API keys** → download the extension and unzip it
+   (or use the `browser-extension/` folder).
+2. Chrome → `chrome://extensions` → turn on **Developer mode** → **Load unpacked** → select the folder.
+3. Create an **API key** on the website and copy it (shown once).
+4. Extension icon → **Settings** → paste the key and the server address → **Save & test connection**.
+
+The icon shows ✓, ! or ✕ for each page; phishing pages get a warning banner. Only the URL is sent, never page
+content, and local addresses are never sent.
+
+## 8. Deployment
+
+The whole project runs online as **one Docker service**: the FastAPI server also serves the built website.
+Full step-by-step instructions are in [`DEPLOY.md`](DEPLOY.md).
+
+| Part | Service | Notes |
+|---|---|---|
+| Website + API | Render (free) | Built from `Dockerfile`, configured by `render.yaml` |
+| Database | Neon (free PostgreSQL) | Connection string in `DATABASE_URL` |
+| Email | Google Apps Script web app | Sends from a Gmail account over HTTPS (`deploy/gmail_script.gs`) |
+
+Choices made for the free tier: a lite model and a built-in explanation method keep memory near 340 MB
+(limit 512 MB), and email goes over HTTPS because the free plan blocks the SMTP ports. The first administrator
+is created from the `ADMIN_EMAIL` and `ADMIN_PASSWORD` settings.
+
+After any change: `git add .`, `git commit -m "message"`, `git push` — Render redeploys automatically.
+
+## 9. Project structure
 
 ```
 phishing-url-detection/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py              FastAPI app, CORS, security headers, error handling
-│   │   ├── config.py            settings from environment / .env
-│   │   ├── create_admin.py      CLI: create or promote an admin
-│   │   ├── auth/                register, verify-otp, login, refresh, logout, forgot/reset password
-│   │   ├── users/               profile, email change (OTP), password change, notification prefs
-│   │   ├── otp/                 OTP issue/verify (expiry, attempt limit, resend cooldown)
-│   │   ├── scanner/             URL validation, scan, history (search/filter/sort/delete)
-│   │   ├── machine_learning/    features.py, train.py, predictor.py (+SHAP), lookalike.py,
-│   │   │                        message.py, train_message.py, data/top_domains.txt
-│   │   ├── analytics/           user analytics + dashboard aggregations
-│   │   ├── feedback/            "report wrong result" API
-│   │   ├── models_admin/        feedback review, background retraining, model versions
-│   │   ├── extension/           personal API keys + /api/ext/* endpoints for the browser extension
-│   │   ├── admin/               admin dashboard, user management, URL monitoring, logs
-│   │   ├── database/            engine/session + ORM models
-│   │   └── core/                security (Argon2, JWT), email (SMTP), rate limiter, auth deps
-│   ├── tests/                   pytest suite
-│   ├── requirements.txt
-│   └── Dockerfile
-├── frontend/                    React + TS + Vite app (17 pages) + Vitest tests
-├── browser-extension/           Chrome extension (Manifest V3) - also served as a zip from Settings
-├── dataset/                     download script + dataset docs (CSV files not committed)
-├── notebooks/                   exploration / training notebook
-├── trained_model/               phishing_model.joblib + metrics.json
-├── render.yaml                  Render blueprint (backend)
-├── .env.example
-└── README.md
+│   │   ├── main.py               app, CORS, security headers, serves the website when built
+│   │   ├── config.py             settings from environment variables
+│   │   ├── auth/                 register, OTP, login, refresh, logout, forgot/reset password
+│   │   ├── users/                profile, email change, password change, notifications
+│   │   ├── otp/                  one-time codes (expiry, attempt limit, resend cooldown)
+│   │   ├── scanner/              URL validation, scan, message scan, history
+│   │   ├── machine_learning/     features, training, predictor, look-alike, message model
+│   │   ├── analytics/            statistics for charts
+│   │   ├── admin/                admin dashboard, users, scans, logs
+│   │   ├── feedback/             "report wrong result"
+│   │   ├── models_admin/         report review, retraining, model versions
+│   │   ├── extension/            API keys and extension endpoints
+│   │   ├── database/             tables and sessions
+│   │   └── core/                 hashing, tokens, email, rate limiter, access checks
+│   ├── tests/                    automated tests
+│   └── requirements.txt / requirements-deploy.txt
+├── frontend/                     React website (17 pages) and its tests
+├── browser-extension/            Chrome extension
+├── trained_model/                URL model, lite model, message model, metrics
+├── dataset/                      download script and dataset notes (data files are not committed)
+├── deploy/                       Google Apps Script for email
+├── docs/                         project guide and screenshots
+├── Dockerfile, render.yaml       deployment
+└── DEPLOY.md, README.md
 ```
 
----
+## 10. API overview
 
-## 4. Run it locally (step by step)
+Interactive documentation is at `/docs` when running locally.
 
-### Prerequisites
-* **Python 3.11+** — `python --version`
-* **Node.js 20+** — `node --version`
-* Git (optional)
+| Area | Endpoints |
+|---|---|
+| Auth | `POST /api/auth/register`, `verify-otp`, `resend-otp`, `login`, `refresh`, `logout`, `forgot-password`, `verify-reset-otp`, `reset-password`; `GET /api/auth/me` |
+| Profile | `GET/PUT /api/profile`, `POST /api/profile/email`, `/email/verify`, `/password`, `PUT /api/profile/notifications` |
+| Scanning | `POST /api/scan`, `POST /api/scan/message` |
+| History | `GET /api/history`, `GET/DELETE /api/history/{id}`, `DELETE /api/history` |
+| Analytics | `GET /api/dashboard`, `/api/analytics`, `/api/model-info` |
+| Feedback | `POST /api/feedback`, `GET /api/feedback/mine` |
+| Extension | `GET/POST/DELETE /api/keys`, `GET /api/ext/me`, `POST /api/ext/scan` (API key) |
+| Admin | `GET /api/admin/dashboard`, `/analytics`, `/users`, `/scans`, `/logs`, `/feedback`, `/models`; `PATCH/DELETE /api/admin/users/{id}`; `POST /api/admin/models/retrain`, `/models/{id}/activate` |
+| System | `GET /api/health` |
 
-### PHASE 1 – Setup
-```bash
-cd phishing-url-detection
-cp .env.example backend/.env           # Windows: copy .env.example backend\.env
+## 11. Database
+
+| Table | Holds |
+|---|---|
+| `users` | name, email, hashed password, role, active/verified flags, notification settings |
+| `otp_codes` | hashed one-time codes with purpose, expiry and attempt count |
+| `refresh_tokens` | login sessions that can be revoked |
+| `scans` | URL, verdict, confidence, risk, features and explanation for every scan |
+| `feedback` | user reports of wrong results and their review status |
+| `model_versions` | every trained model with its scores and which one is active |
+| `api_keys` | hashed API keys for the extension |
+| `admin_logs` | record of administrator actions |
+
+Tables are created automatically on first start.
+
+## 12. Security
+
+- Passwords are hashed with Argon2id; a strong-password rule is enforced on both website and server.
+- One-time codes are random, stored only as keyed hashes, expire in 10 minutes and allow 5 attempts.
+- Short-lived access tokens with rotating refresh tokens; reuse of an old refresh token ends all sessions.
+- Administrator rights are checked in the database on every admin request.
+- Rate limiting on login, registration, codes and scanning.
+- Users can only see their own scans; login and password-reset messages do not reveal whether an email exists.
+- **Submitted links are never fetched by the server**, which rules out server-side request forgery.
+- All secrets come from environment variables; codes, passwords and tokens are never written to logs.
+
+## 13. Testing
+
 ```
-Open `backend/.env` and set `SECRET_KEY` (generate with
-`python -c "import secrets; print(secrets.token_urlsafe(48))"`). Leave `EMAIL_BACKEND=file` for now.
-
-### PHASE 4 – Backend & database
-```bash
 cd backend
-python -m venv .venv
-# Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-python -m app.create_admin --email admin@example.com --name "Admin" --password "Adm1n!Pass"
-uvicorn app.main:app --reload
+python -m pytest -v
+cd ../frontend
+npm test
+npm run build
 ```
-* API: http://127.0.0.1:8000 — interactive docs: **http://127.0.0.1:8000/docs**
-* Health check: http://127.0.0.1:8000/api/health → `"model_loaded": true`
 
-### PHASE 5 – (Re)train the machine-learning model *(optional — a trained model is included)*
-```bash
-# from the project root
-python dataset/download_dataset.py
-cd backend
-python -m app.machine_learning.train            # ~1–2 minutes on a laptop
-python -m app.machine_learning.train --sample 100000   # quicker run
-```
-Prints accuracy / precision / recall / F1 / ROC-AUC for all three models, picks the best by F1, and writes
-`trained_model/phishing_model.joblib` + `trained_model/metrics.json`. Restart the backend afterwards.
+More than 60 backend tests and 12 frontend tests cover registration and codes, login and sessions, password
+reset, permissions, URL validation, real model predictions, look-alike detection, explanations, the message
+scanner, history, analytics, feedback, retraining with version switching, API keys, and the admin safeguards.
+The backend suite also passes on PostgreSQL (set `TEST_DATABASE_URL`).
 
-> The included model was trained with scikit-learn 1.9. If you install a different scikit-learn version and the
-> health check shows `"model_loaded": false`, just run the training command above to rebuild it.
+## 14. Limitations
 
-### PHASE 2/3 – Frontend
-Open a **second terminal**:
-```bash
-cd frontend
-npm install
-npm run dev
-```
-Open **http://localhost:5173**. Vite forwards `/api` to the backend, so no extra configuration is needed.
+- The model reads only the text of a link. It cannot see the page, its certificate or live reputation data, so
+  small unknown legitimate sites can be marked suspicious.
+- Recall is favoured over precision: missing a phishing link is treated as worse than a false alarm.
+- The message model was trained on older English SMS data; local scam styles rely more on the phrase rules.
+- The extension is loaded in Developer mode and is not published on the Chrome Web Store.
+- The free server sleeps when idle, and the rate limiter is kept in memory.
+- Results are estimates and never a guarantee that a website is safe.
 
-### Try the full flow
-1. **Register** → you're sent to the OTP page.
-2. With `EMAIL_BACKEND=file` (default) **no real email is sent** — it is saved in `backend/dev_mailbox/`.
-   Get the code with `python -m app.show_otp` (run inside `backend/`). To receive it in Gmail, see section 6.
-3. Verify → log in → **URL Scanner** → paste e.g. `http://paypal.com.secure-login.verify-account.tk/webscr?cmd=login`.
-4. Check **Scan History**, **Analytics**, **Profile**, **Settings**.
-5. Log in as the admin you created → **Admin Overview / User Management / URL Monitoring**.
+## 15. Credits
 
----
+- URL dataset: Faizan Ahmad, *Using machine learning to detect malicious URLs* (GitHub).
+- Popular-domain lists: zer0h/top-1000000-domains and OpenDNS public-domain-lists.
+- SMS dataset: UCI SMS Spam Collection (Almeida and Hidalgo).
+- Icons: Lucide. Fonts: Bricolage Grotesque, Instrument Sans, JetBrains Mono.
 
----
-
-## Version 2 features
-
-### Upgrading from version 1
-Replace the `backend/app`, `frontend/src`, `frontend/public` folders and `trained_model/` with the new ones,
-add the new `browser-extension/` folder, **keep your `backend/.env` and `phishing.db`**, then:
-```bash
-cd backend && pip install -r requirements.txt     # adds shap
-cd ../frontend && npm install && npm run dev
-```
-The new database tables are created automatically on start; existing users and scans are kept.
-
-### 1. Chrome browser extension (`browser-extension/`)
-* Checks every page you open (only the URL is sent), toolbar badge ✓ / ! / ✕, full-width warning banner on
-  phishing pages ("It imitates paypal. The real website is paypal.com"), right-click → *Check link with PhishGuard AI*.
-* Install: website **Settings → Browser extension & API keys** → download zip → `chrome://extensions` →
-  Developer mode → *Load unpacked* → create an API key → paste it in the extension settings.
-* Security: personal API keys (`X-API-Key`, SHA-256 hashed in DB, max 5, revocable), local/private
-  addresses never sent, banner built with `textContent` in a closed Shadow DOM, 10-minute result cache.
-
-### 2. Email / SMS message scanner (Scanner → *Email / SMS message* tab)
-* Text model: TF-IDF (word + character n-grams) + Logistic Regression trained on the **UCI SMS Spam
-  Collection** (5,171 unique messages): accuracy 98.5 %, precision 95.3 %, recall 92.4 %, F1 93.8 %, ROC-AUC 99.7 %
-  (`trained_model/message_metrics.json`). Retrain: `python -m app.machine_learning.train_message`.
-* Red-flag phrase detection (urgency, threats, OTP/KYC/password requests, prizes, payment/UPI, impersonation of
-  banks/couriers/government) - highlighted in the original message.
-* Every link in the message (email addresses ignored) is extracted and scanned by the URL model and saved to history.
-
-### 3. Look-alike domain detection (`machine_learning/lookalike.py`)
-Detects imitations of ~40 brands (global + Indian banks/UPI apps/IRCTC/government): character substitution
-(`paypa1`, `g00gle`, `rnicrosoft`), homograph/IDN attacks (`xn--pypal-4ve` = Cyrillic "а"), misspellings
-(Levenshtein distance, `lrctc.co.in`), brand + scam words (`hdfcbank-kyc-update.in`). Official and popular
-domains are never flagged. A detected imitation raises the risk floor; the raw model probability is still
-shown, plus a note saying the score was raised.
-
-### 4. SHAP explanations
-Every scan shows *"Why the model decided this"*: a diverging bar chart of the features that pushed **this**
-URL towards phishing (red) or safe (green), from SHAP TreeExplainer (exact for single scans, Saabas
-approximation for batch/message/extension scans). Base value + contributions = model probability (tested).
-
-### 5. Feedback → review → retraining → versions
-* Users click **Report wrong result** on any scan; their reports and status appear under History.
-* Admin → **Model & Feedback**: accept/reject reports, **Start retraining** (50k / 100k / all rows) in the
-  background with a live log, then compare versions (▲▼ vs active) and **Activate** or **Roll back** instantly.
-* Accepted corrections override the dataset label for that URL. Versions are saved in `trained_model/versions/`.
-  Retraining on the server needs the dataset: `python dataset/download_dataset.py`.
-
-### New API endpoints
-| Method | Path | Auth | Purpose |
-|---|---|---|---|
-| POST | `/api/scan/message` | user | analyse a message + all its links |
-| POST | `/api/feedback`, GET `/api/feedback/mine` | user | report a wrong result / my reports |
-| GET/POST/DELETE | `/api/keys` | user | manage API keys |
-| GET | `/api/ext/me`, POST `/api/ext/scan` | API key | browser extension |
-| GET/PATCH | `/api/admin/feedback` | admin | review queue |
-| GET | `/api/admin/models`, `/api/admin/models/status` | admin | versions, training status |
-| POST | `/api/admin/models/retrain`, `/api/admin/models/{id}/activate` | admin | retrain / activate / roll back |
-
----
-
-## UI design (version 3)
-* **Look:** four switchable colour themes (Settings → Appearance, or the dots in the landing-page footer): **Aurora** (violet/pink, default), Ocean, Cyber, Graphite. Themes are CSS variables in `frontend/src/index.css` under `[data-theme="..."]`; the choice is saved in the browser. Green/amber/red are used only for verdicts.
-* **Type:** Bricolage Grotesque (headings), Instrument Sans (interface), JetBrains Mono (URLs). Fonts are bundled with
-  npm (`@fontsource-variable/*`), so they work offline - run `npm install` after updating.
-* **Signature element - link anatomy** (`components/UrlAnatomy.tsx`): every URL is split into protocol, subdomain,
-  real domain, ending, path and query, each underlined in its risk colour with a short note ("imitates sbi").
-* **Motion:** typing + scan-beam demo on the landing page, scan beam on the input while checking, risk-gauge needle
-  sweep (`components/RiskGauge.tsx`), count-up stat numbers, page fade on navigation. All motion is switched off
-  when the system's reduced-motion setting is on.
-
-## 5. Testing (PHASE 10)
-```bash
-cd backend && python -m pytest -v          # 64 tests
-# same tests on PostgreSQL:  set TEST_DATABASE_URL=postgresql://user:pass@host/db  then run pytest
-cd frontend && npm test                    # 12 integration tests
-cd frontend && npm run build               # type-check + production build
-```
-Backend tests cover: registration, OTP hashing/expiry/attempt limits/resend, login (incl. identical error for
-unknown email), deactivated accounts, forgot/reset password (single-use reset token), refresh-token rotation and
-reuse detection, logout, rate limiting, profile/email/password changes, URL validation (javascript:, ftp:, spaces,
-oversize…), real deterministic model predictions, HTTPS-is-not-proof, scan history search/filter/sort/date/delete,
-**per-user isolation**, SQL-injection attempts, analytics totals, admin-only APIs, admin safeguards (no self-demotion,
-last-admin protection, typed-email delete confirmation), immediate loss of admin rights after demotion, audit logs.
-
-Frontend tests cover: client URL validation, protected-route redirect, login + "remember me", server error display,
-register password mismatch, non-admin blocked from admin pages, 404, and scanner → backend → result rendering.
-
-## 6. Real email delivery
-Set in `backend/.env`:
-```
-EMAIL_BACKEND=smtp
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USER=you@gmail.com
-SMTP_PASSWORD=<16-character Google App Password>
-EMAIL_FROM=PhishGuard AI <you@gmail.com>
-```
-Gmail: turn on 2-Step Verification → https://myaccount.google.com/apppasswords → create an app password
-(paste the 16 letters without spaces). **Restart the backend**, then test with
-`python -m app.check_email you@gmail.com` — it prints a clear reason if sending fails. Check the Spam folder too.
-Free alternative: **Brevo** (300 emails/day) — `SMTP_HOST=smtp-relay.brevo.com`, user = Brevo login, password = SMTP key.
-Emails sent: registration OTP, registration confirmation, password-reset OTP, password-changed confirmation,
-email-changed alert (to the old address), optional phishing-detection alerts. OTPs/passwords are never logged.
-
-## 7. Deployment
-**Follow [`DEPLOY.md`](DEPLOY.md)** - a step-by-step guide to put the whole project online for free as **one
-service** (the FastAPI server also serves the website): GitHub → Neon (PostgreSQL) → Brevo (email) → Render.
-
-Why it is built this way: Render's free plan has 512 MB of memory and blocks the SMTP ports, so the Docker image
-uses a smaller "lite" Random Forest (`trained_model/lite/`, 2.8 MB, 91.7 % accuracy / 90.2 % recall), a built-in
-decision-path explainer instead of the SHAP library, and Brevo's HTTPS API for email. Measured peak memory of
-this setup: about 340 MB. Run it locally with Docker: `docker build -t phishguard . && docker run -p 8000:8000
---env-file backend/.env phishguard`, then open http://localhost:8000.
-
-## 8. API reference (full interactive docs at `/docs`)
-| Method | Path | Auth | Purpose |
-|---|---|---|---|
-| POST | `/api/auth/register` | – | create account, email OTP |
-| POST | `/api/auth/verify-otp` | – | verify registration code |
-| POST | `/api/auth/resend-otp` | – | resend code (60 s cooldown) |
-| POST | `/api/auth/login` | – | access + refresh tokens (`remember_me`) |
-| POST | `/api/auth/refresh` | refresh token | rotate tokens |
-| POST | `/api/auth/logout` | refresh token | revoke session |
-| POST | `/api/auth/forgot-password` | – | send reset code (no account enumeration) |
-| POST | `/api/auth/verify-reset-otp` | – | returns 10-min single-use reset token |
-| POST | `/api/auth/reset-password` | reset token | set new password, revoke sessions |
-| GET | `/api/auth/me`, `/api/profile` | user | current user |
-| PUT | `/api/profile` | user | update name/phone |
-| POST | `/api/profile/email`, `/api/profile/email/verify` | user | change email with OTP to new address |
-| POST | `/api/profile/password` | user | change password |
-| PUT | `/api/profile/notifications` | user | notification preferences |
-| POST | `/api/scan` | user | scan a URL |
-| GET | `/api/history` | user | search, prediction, risk_level, date_from, date_to, sort, order, page |
-| GET/DELETE | `/api/history/{id}` | user (owner) | view / delete a scan |
-| DELETE | `/api/history` | user | clear history |
-| GET | `/api/dashboard`, `/api/analytics`, `/api/model-info` | user | stats & charts data |
-| GET | `/api/admin/dashboard`, `/api/admin/analytics` | admin | global stats |
-| GET | `/api/admin/users`, `/api/admin/users/{id}` | admin | list/search/detail |
-| PATCH | `/api/admin/users/{id}` | admin | activate/deactivate, change role |
-| DELETE | `/api/admin/users/{id}?confirm_email=` | admin | delete with safeguards |
-| GET | `/api/admin/scans`, `/api/admin/logs` | admin | URL monitoring, audit log |
-
-## 9. Machine-learning details
-* **Data**: 420k labelled URLs (faizann24 GitHub dataset) + 36k popular legitimate domains; Kaggle
-  datasets are also supported (see `dataset/README.md`). Cleaning: missing values, invalid lengths,
-  duplicates (after normalisation), and URLs labelled both ways are removed.
-* **Features (32)**: URL/domain/path/query length, dots, hyphens, underscores, slashes, digits & digit ratio,
-  special characters, subdomains, parameters, `@`, IP host, explicit port, suspicious keywords, shorteners,
-  `//` in path, redirect patterns, high-risk TLD, digits/hyphens in domain, domain & URL entropy, longest token,
-  hex strings, path depth, script/executable file, brand outside official domain, TLD length, and an offline
-  popularity signal (domain in a public top-100k list; free-hosting platforms excluded).
-* **Leakage prevention**: `GroupShuffleSplit` by registered domain — no domain appears in both train and test,
-  so the scores reflect *unseen* websites. Class imbalance handled with `class_weight="balanced"`.
-* **Results on held-out domains** (from `trained_model/metrics.json`):
-
-| Model | Accuracy | Precision | Recall | F1 | ROC-AUC |
-|---|---|---|---|---|---|
-| **Random Forest (selected)** | 93.1% | 67.4% | 90.2% | 77.2% | 97.6% |
-| Decision Tree | 91.6% | 62.6% | 87.2% | 72.9% | 93.4% |
-| Logistic Regression | 86.3% | 48.5% | 84.9% | 61.8% | 93.7% |
-
-* **Honest limitations**: the model only reads the URL text. It can flag unknown small legitimate sites as
-  suspicious (lower precision), and cannot see page content, certificates, or live reputation. Recall is
-  prioritised (missing a phishing link is worse than a false alarm). Always present results as estimates.
-
-## 10. Security checklist
-- [x] Argon2id password hashing; strong-password policy (front + back)
-- [x] OTPs: 6 digits from `secrets`, stored as HMAC, 10-min expiry, 5 attempts, resend cooldown, old codes invalidated
-- [x] JWT access (15 min) + refresh tokens stored server-side, rotated, revocable; reuse detection revokes the family
-- [x] Role checked in the database on every admin request (not trusted from the token)
-- [x] Rate limiting on auth, OTP and scan endpoints
-- [x] SQLAlchemy bound parameters (no SQL injection); Pydantic validation on every request/response
-- [x] React escapes output (XSS); API sends `Content-Security-Policy`, `X-Frame-Options`, `nosniff`; emails HTML-escaped
-- [x] CORS restricted to configured origins; secrets only from environment variables
-- [x] Users only access their own scans (404 for others' IDs); no account enumeration on login/forgot-password
-- [x] **Submitted URLs are never fetched** — no SSRF/DNS-rebinding/redirect exposure
-- [x] OTPs, passwords and tokens are never written to logs
-
-## 11. Feature checklist
-- [x] 16 pages: Landing, Register, OTP Verification, Login, Forgot Password, Reset Password, Dashboard, URL Scanner,
-      Scan History, Analytics, Profile, Settings, Admin Dashboard, Admin User Management, Admin URL Monitoring, 404
-- [x] Real ML predictions (no random/hardcoded results), confidence vs. probability, risk score/level, explanations, recommendations
-- [x] History: search, filter, sort, date range, details, delete, clear
-- [x] Analytics (Recharts, live DB data, date filters, auto-refresh, table view for every chart): pie, daily bar,
-      trend line, risk doughnut, weekly, monthly, model comparison, totals
-- [x] Admin: overview, global analytics, user search/detail/activate/deactivate/roles/delete with safeguards, scan monitoring, activity logs
-- [x] Email: registration OTP, reset OTP, password-change confirmation, security alerts, optional phishing alerts
-- [x] Responsive dark navy UI, loading states, success/error toasts, mobile sidebar
-
-## 12. Credits
-Dataset: Faizan Ahmad — *Using machine learning to detect malicious URLs* (GitHub). SMS model: UCI SMS Spam
-Collection (Almeida & Hidalgo, 2011). Popular-domain lists:
-zer0h/top-1000000-domains, OpenDNS public-domain-lists. Icons: Lucide (ISC).
-
-## 13. Screenshots
-See `docs/screenshots/` — landing page, scanner result, dashboard, history, analytics, admin overview,
-user management and URL monitoring (captured from a real run of this code).
+More detail for day-to-day use is in [`docs/PROJECT_GUIDE.md`](docs/PROJECT_GUIDE.md).
