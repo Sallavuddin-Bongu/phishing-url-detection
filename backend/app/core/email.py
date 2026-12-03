@@ -1,6 +1,7 @@
 """Email delivery.
 
 EMAIL_BACKEND=brevo  -> real delivery through Brevo's HTTPS API (use when the host blocks SMTP ports)
+EMAIL_BACKEND=gmail_script -> real delivery from your own Gmail via a Google Apps Script web app (HTTPS)
 EMAIL_BACKEND=smtp   -> real delivery through any SMTP server (Gmail app password, Brevo, Mailtrap...)
 EMAIL_BACKEND=file   -> development: each email is saved as a .eml file in backend/dev_mailbox/
 EMAIL_BACKEND=memory -> automated tests: emails kept in OUTBOX list
@@ -9,6 +10,7 @@ OTPs and passwords are never written to application logs.
 """
 import json
 import logging
+import os
 import smtplib
 import ssl
 import urllib.error
@@ -51,6 +53,8 @@ def send_email(to: str, subject: str, text: str, html: str) -> bool:
             (settings.DEV_MAILBOX_DIR / name).write_bytes(bytes(msg))
         elif backend == "brevo":
             _send_brevo(to, msg["Subject"], text, html)
+        elif backend == "gmail_script":
+            _send_gmail_script(to, msg["Subject"], text, html)
         else:
             ctx = ssl.create_default_context()
             if settings.SMTP_PORT == 465:
@@ -89,6 +93,29 @@ def _send_brevo(to: str, subject: str, text: str, html: str) -> None:
             r.read()
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"Brevo API {e.code}: {e.read().decode(errors='replace')[:200]}") from None
+
+
+def _send_gmail_script(to: str, subject: str, text: str, html: str) -> None:
+    """Send through your own Gmail using a Google Apps Script web app (see DEPLOY.md, Step 3).
+    Works over HTTPS, so it is not affected by hosts that block SMTP ports, and needs no
+    third-party email account. Environment: MAIL_SCRIPT_URL (ends with /exec), MAIL_SCRIPT_SECRET."""
+    url, secret = os.getenv("MAIL_SCRIPT_URL", "").strip(), os.getenv("MAIL_SCRIPT_SECRET", "").strip()
+    if not url.startswith("https://script.google.com/") or not secret:
+        raise RuntimeError("MAIL_SCRIPT_URL / MAIL_SCRIPT_SECRET are not set correctly")
+    payload = {"secret": secret, "to": to, "subject": subject, "text": text, "html": html, "name": settings.APP_NAME}
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:  # Google answers with a redirect, followed automatically
+            body = r.read().decode(errors="replace")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Mail script HTTP {e.code} (is the web app deployed with access 'Anyone'?)") from None
+    try:
+        result = json.loads(body)
+    except ValueError:
+        raise RuntimeError("Mail script did not return JSON - redeploy it and check 'Who has access: Anyone'") from None
+    if not result.get("ok"):
+        raise RuntimeError(f"Mail script refused: {result.get('error', 'unknown error')}")
 
 
 def send_otp_email(to: str, code: str, purpose: str) -> bool:
