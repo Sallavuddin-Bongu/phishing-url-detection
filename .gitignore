@@ -1,0 +1,23 @@
+# secrets
+.env
+*.env
+!.env.example
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+# databases & dev mail
+*.db
+backend/dev_mailbox/
+# datasets (download with dataset/download_dataset.py)
+dataset/*.csv
+dataset/*.tsv
+trained_model/versions/
+# node
+node_modules/
+frontend/dist/
+# misc
+.DS_Store
+.ipynb_checkpoints/

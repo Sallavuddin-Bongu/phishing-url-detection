@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/__pycache__
+**/.venv
+**/.env
+**/*.db
+**/dev_mailbox
+.git
+dataset/*.csv
+dataset/*.tsv
+docs
+notebooks
+trained_model/phishing_model.joblib
+trained_model/versions

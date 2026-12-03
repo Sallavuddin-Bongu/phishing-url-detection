@@ -1,0 +1,202 @@
+{
+  "selected_model": "Random Forest",
+  "trained_at": "2026-12-03T04:12:34.631717+00:00",
+  "dataset_files": [
+    "legit_top_domains.csv",
+    "urls_faizann24.csv"
+  ],
+  "rows_used": 442722,
+  "train_rows": 346932,
+  "test_rows": 95790,
+  "split": "GroupShuffleSplit by registered domain (80/20)",
+  "class_balance": {
+    "legitimate": 380715,
+    "phishing": 62007
+  },
+  "models": {
+    "Random Forest": {
+      "accuracy": 0.9307,
+      "precision": 0.6743,
+      "recall": 0.9024,
+      "f1": 0.7719,
+      "roc_auc": 0.9759,
+      "confusion_matrix": [
+        [
+          77923,
+          5424
+        ],
+        [
+          1214,
+          11229
+        ]
+      ],
+      "train_seconds": 19.2
+    },
+    "Decision Tree": {
+      "accuracy": 0.9158,
+      "precision": 0.6261,
+      "recall": 0.8722,
+      "f1": 0.729,
+      "roc_auc": 0.9341,
+      "confusion_matrix": [
+        [
+          76867,
+          6480
+        ],
+        [
+          1590,
+          10853
+        ]
+      ],
+      "train_seconds": 1.9
+    },
+    "Logistic Regression": {
+      "accuracy": 0.8633,
+      "precision": 0.4851,
+      "recall": 0.8492,
+      "f1": 0.6175,
+      "roc_auc": 0.9371,
+      "confusion_matrix": [
+        [
+          72131,
+          11216
+        ],
+        [
+          1876,
+          10567
+        ]
+      ],
+      "train_seconds": 0.9
+    }
+  },
+  "feature_importances": [
+    {
+      "feature": "domain_in_top_list",
+      "importance": 0.2132
+    },
+    {
+      "feature": "tld_length",
+      "importance": 0.095
+    },
+    {
+      "feature": "has_php_or_exe",
+      "importance": 0.077
+    },
+    {
+      "feature": "path_length",
+      "importance": 0.0686
+    },
+    {
+      "feature": "num_hyphens",
+      "importance": 0.0475
+    },
+    {
+      "feature": "num_dots",
+      "importance": 0.0418
+    },
+    {
+      "feature": "num_digits",
+      "importance": 0.0403
+    },
+    {
+      "feature": "num_slashes",
+      "importance": 0.0371
+    },
+    {
+      "feature": "path_depth",
+      "importance": 0.0367
+    },
+    {
+      "feature": "url_entropy",
+      "importance": 0.0354
+    },
+    {
+      "feature": "suspicious_keyword_count",
+      "importance": 0.0348
+    },
+    {
+      "feature": "digit_ratio",
+      "importance": 0.0339
+    },
+    {
+      "feature": "url_length",
+      "importance": 0.0338
+    },
+    {
+      "feature": "longest_token",
+      "importance": 0.0303
+    },
+    {
+      "feature": "domain_entropy",
+      "importance": 0.025
+    },
+    {
+      "feature": "domain_length",
+      "importance": 0.0243
+    },
+    {
+      "feature": "num_underscores",
+      "importance": 0.017
+    },
+    {
+      "feature": "domain_has_digits",
+      "importance": 0.0153
+    },
+    {
+      "feature": "risky_tld",
+      "importance": 0.0151
+    },
+    {
+      "feature": "num_special_chars",
+      "importance": 0.0135
+    },
+    {
+      "feature": "query_length",
+      "importance": 0.0133
+    },
+    {
+      "feature": "brand_in_subdomain",
+      "importance": 0.012
+    },
+    {
+      "feature": "num_subdomains",
+      "importance": 0.0111
+    },
+    {
+      "feature": "num_params",
+      "importance": 0.0075
+    },
+    {
+      "feature": "has_hex_string",
+      "importance": 0.0062
+    },
+    {
+      "feature": "domain_hyphens",
+      "importance": 0.0056
+    },
+    {
+      "feature": "has_ip_address",
+      "importance": 0.0043
+    },
+    {
+      "feature": "has_port",
+      "importance": 0.0015
+    },
+    {
+      "feature": "has_redirect_pattern",
+      "importance": 0.0014
+    },
+    {
+      "feature": "has_at_symbol",
+      "importance": 0.0011
+    },
+    {
+      "feature": "is_shortened",
+      "importance": 0.0004
+    },
+    {
+      "feature": "has_double_slash_in_path",
+      "importance": 0.0
+    }
+  ]
+}

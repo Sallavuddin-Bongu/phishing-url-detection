@@ -1,0 +1,24 @@
+# Render Blueprint: ONE free web service that serves both the website and the API (Docker).
+# Render dashboard -> New -> Blueprint -> choose this repository.
+services:
+  - type: web
+    name: phishguard
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL        # Neon PostgreSQL connection string
+        sync: false
+      - key: EMAIL_BACKEND       # Render's free plan blocks SMTP, so use Brevo's HTTPS API
+        value: brevo
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM          # e.g. PhishGuard AI <you@gmail.com>  (verified sender in Brevo)
+        sync: false
+      - key: ADMIN_EMAIL         # first administrator, created automatically
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

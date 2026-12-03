@@ -1,0 +1,23 @@
+{
+  "model_name": "TF-IDF + Logistic Regression",
+  "dataset": "UCI SMS Spam Collection",
+  "rows": 5171,
+  "trained_at": "2026-12-03T07:44:46.325095+00:00",
+  "metrics": {
+    "accuracy": 0.9845,
+    "precision": 0.9528,
+    "recall": 0.9237,
+    "f1": 0.938,
+    "roc_auc": 0.9967,
+    "confusion_matrix": [
+      [
+        898,
+        6
+      ],
+      [
+        10,
+        121
+      ]
+    ]
+  }
+}
