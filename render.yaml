@@ -12,11 +12,11 @@ services:
         generateValue: true
       - key: DATABASE_URL        # Neon PostgreSQL connection string
         sync: false
-      - key: EMAIL_BACKEND       # Render's free plan blocks SMTP, so use Brevo's HTTPS API
-        value: brevo
-      - key: BREVO_API_KEY
+      - key: EMAIL_BACKEND       # Render's free plan blocks SMTP; send from your Gmail via a Google script (HTTPS)
+        value: gmail_script
+      - key: MAIL_SCRIPT_URL     # the Web app URL from Google Apps Script (ends with /exec)
         sync: false
-      - key: EMAIL_FROM          # e.g. PhishGuard AI <you@gmail.com>  (verified sender in Brevo)
+      - key: MAIL_SCRIPT_SECRET  # the same secret word you typed into the script
         sync: false
       - key: ADMIN_EMAIL         # first administrator, created automatically
         sync: false
