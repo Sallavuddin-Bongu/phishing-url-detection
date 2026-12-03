@@ -7,7 +7,7 @@ website **and** the API. Total time: about 30-40 minutes. You need four free acc
 |---|---|---|
 | GitHub | stores your code | https://github.com |
 | Neon | PostgreSQL database (your users and scans) | https://neon.tech |
-| Brevo | sends the OTP emails | https://www.brevo.com (you already have one) |
+| Google Apps Script | sends the OTP emails from your Gmail | https://script.google.com (uses your Google account) |
 | Render | runs the app | https://render.com |
 
 > All commands below are run inside the real project folder - the one that contains `backend`, `frontend`,
@@ -45,13 +45,24 @@ website **and** the API. Total time: about 30-40 minutes. You need four free acc
    `postgresql://neondb_owner:xxxx@ep-xxxx.aws.neon.tech/neondb?sslmode=require`
 3. Keep it for Step 4. The tables are created automatically the first time the app starts.
 
-## Step 3 - Email (Brevo)
-Render's free plan blocks the mail ports that Gmail SMTP uses, so online the app sends through Brevo's web API.
-1. Sign in to Brevo → your name (top right) → **Senders, Domains & Dedicated IPs → Senders** → add your
-   Gmail address as a sender and confirm it from the email Brevo sends you.
-2. Then **SMTP & API → API Keys → Generate a new API key**. Copy it (starts with `xkeysib-`).
-   This is different from the SMTP key.
-3. Keep the key and the sender address for Step 4.
+## Step 3 - Email (your own Gmail, through a Google script)
+Render's free plan blocks the mail ports that Gmail SMTP uses. Instead, a tiny script in your Google account
+sends the emails from your Gmail when the app asks it to. No extra email service or review is needed.
+1. Open https://script.google.com (signed in to the Gmail that should send the codes) → **New project**.
+2. Delete the sample code and paste everything from `deploy/gmail_script.gs`.
+3. On the line `var SECRET = ...` replace the text between the quotes with your own long random word. Remember it.
+4. Click **Deploy → New deployment** → gear icon → **Web app**. Set **Execute as: Me** and
+   **Who has access: Anyone** → **Deploy**.
+5. Click **Authorize access**, choose your account. On the "Google hasn't verified this app" screen click
+   **Advanced → Go to (project name)** → **Allow**. (It is your own script.)
+6. Copy the **Web app URL** with its **Copy** button (it starts with `https://script.google.com/` and ends
+   with `/exec`). Do not copy it from the browser's address bar: Google changes the address there.
+   Keep the URL and your secret word for Step 4.
+7. After any later change to the script, publish it with **Deploy → Manage deployments → pencil → Version:
+   New version → Deploy** (this keeps the same URL). Opening the URL in a browser shows a hint of the secret
+   in the published version.
+
+*(Alternative: `EMAIL_BACKEND=brevo` with `BREVO_API_KEY` and a verified sender, if your Brevo account is approved.)*
 
 ## Step 4 - Run it on Render
 1. Sign in at https://render.com with your GitHub account.
@@ -62,8 +73,8 @@ Render's free plan blocks the mail ports that Gmail SMTP uses, so online the app
    | Key | Value |
    |---|---|
    | `DATABASE_URL` | the Neon connection string from Step 2 |
-   | `BREVO_API_KEY` | the `xkeysib-...` key from Step 3 |
-   | `EMAIL_FROM` | `PhishGuard AI <yourgmail@gmail.com>` (the sender you verified in Brevo) |
+   | `MAIL_SCRIPT_URL` | the Web app URL from Step 3 (ends with `/exec`) |
+   | `MAIL_SCRIPT_SECRET` | the secret word you typed into the script |
    | `ADMIN_EMAIL` | the email you want for the admin login |
    | `ADMIN_PASSWORD` | a strong password: 8+ characters with capital, small letter, number and symbol |
 
@@ -87,9 +98,9 @@ Open Render → your service → **Logs**. The log line tells you which case it 
 | Build fails | Check that `Dockerfile`, `render.yaml`, `frontend/package-lock.json` and `trained_model/lite/` are on GitHub. |
 | `SECRET_KEY must be set in production` | Add a `SECRET_KEY` environment variable (any long random text). |
 | Database / `connection` errors at start | `DATABASE_URL` is wrong - copy the full Neon string again, including `?sslmode=require`. |
-| "Could not send the verification email" and the log says `Brevo API 401` | Wrong API key, or Brevo is blocking unknown server addresses: in Brevo open **Security → Authorised IPs** and turn the blocking off. |
-| Log says `Brevo API 400 ... sender` | `EMAIL_FROM` is not a verified sender in Brevo (Step 3.1). |
-| Email arrives in Spam | Normal for a Gmail sender through Brevo. Mark it "Not spam". A custom domain fixes this properly. |
+| "Could not send the verification email", log says `wrong secret` | `MAIL_SCRIPT_SECRET` on Render is not the same as `SECRET` in the script. |
+| Log says `did not return JSON` or `HTTP 401/403` | The script is not public: Deploy → Manage deployments → edit → **Who has access: Anyone**. After changing the script code, always deploy a **New version**. |
+| Log says `Service invoked too many times` | Gmail's daily limit (about 100 emails) was reached; it resets the next day. |
 | First page load takes about a minute | The free service sleeps after 15 minutes without visitors, then wakes up. Open the site a minute before your demo. |
 | Admin login fails | `ADMIN_PASSWORD` was too weak, so no admin was created (see log). Change it in Render → Environment and redeploy. |
 
