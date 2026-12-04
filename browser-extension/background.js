@@ -1,7 +1,7 @@
 // PhishGuard AI - background service worker (Manifest V3)
 // Sends ONLY the page/link URL to YOUR PhishGuard server. Page content is never read or sent.
 
-const DEFAULTS = { apiBase: 'http://127.0.0.1:8000', apiKey: '', autoCheck: true }
+const DEFAULTS = { apiBase: 'https://phishguard-qy68.onrender.com', apiKey: '', autoCheck: true }
 const CACHE_MS = 10 * 60 * 1000
 const BADGE = {
   SAFE: { text: '✓', color: '#059669' },

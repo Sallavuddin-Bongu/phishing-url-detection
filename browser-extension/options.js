@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id)
-const DEFAULTS = { apiBase: 'http://127.0.0.1:8000', apiKey: '', autoCheck: true }
+const DEFAULTS = { apiBase: 'https://phishguard-qy68.onrender.com', apiKey: '', autoCheck: true }
 
 async function load() {
   const s = await chrome.storage.sync.get(DEFAULTS)
