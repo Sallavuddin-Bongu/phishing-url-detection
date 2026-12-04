@@ -322,6 +322,74 @@ reset, permissions, URL validation, real model predictions, look-alike detection
 scanner, history, analytics, feedback, retraining with version switching, API keys, and the admin safeguards.
 The backend suite also passes on PostgreSQL (set `TEST_DATABASE_URL`).
 
+## Admin Login
+
+The project does not ship with a default admin account (for security).
+Create one locally with a single command, then log in with it.
+
+### Create the admin account
+
+From the `backend` folder, with the virtual environment active and
+dependencies installed (`pip install -r requirements.txt`):
+
+```bash
+python -m app.create_admin --email admin@phishguard.com --name "Admin" --password "Admin@12345"
+```
+
+Expected output:
+
+```
+Created admin admin@phishguard.com.
+```
+
+The admin account is auto-verified, so it does not require an OTP.
+If the email already exists, the command promotes that user to admin
+and resets its password.
+
+> Password must be strong: at least 8 characters with an uppercase
+> letter, a lowercase letter, a number and a symbol.
+
+### Log in
+
+1. Start the backend:  `uvicorn app.main:app --reload`
+2. Start the frontend: `npm run dev`
+3. Open **http://localhost:5173** and log in:
+
+| Field    | Value                  |
+|----------|------------------------|
+| Email    | `admin@phishguard.com` |
+| Password | `Admin@12345`          |
+
+After logging in, the **Admin** section appears in the menu
+(users, URL monitoring, model & feedback).
+
+### Change the admin email or password
+
+**Option A — re-run the command** (creates a new admin, or resets the
+password / promotes an existing user):
+
+```bash
+python -m app.create_admin --email youremail@example.com --name "Your Name" --password "NewStr0ng@Pass"
+```
+
+- Same email as before → password is reset to the new one.
+- New email → a new admin account is created.
+
+**Option B — change the password after logging in:**
+Log in as admin and update the password from the **Profile / Settings**
+page in the app.
+
+**Option C — set it in `backend/.env`** (admin is created automatically
+when the backend starts):
+
+```
+ADMIN_EMAIL=admin@phishguard.com
+ADMIN_PASSWORD=Admin@12345
+```
+
+> Change the email and password to your own before sharing the repo
+> publicly, and never commit your real `.env` file.
+
 ## 14. Limitations
 
 - The model reads only the text of a link. It cannot see the page, its certificate or live reputation data, so
